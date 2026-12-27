@@ -45,39 +45,121 @@ Everything runs on your laptop: no cloud, no API key, no cost.
 
 ## 1. Quick start
 
-**You need:** Java 25, Maven, Docker and [Ollama](https://ollama.com).
+### Prerequisites
+
+| You need | Version | Check with | Notes |
+|---|---|---|---|
+| **Git** | any | `git --version` | |
+| **JDK** | **25** | `java -version` | e.g. [Temurin 25](https://adoptium.net/), or `sdk install java 25-tem` with SDKMAN |
+| **Docker** with Compose v2 | Compose 2.20+ | `docker compose version` | Docker Desktop on macOS/Windows. Docker must be **running**. |
+| **Ollama** | recent | `ollama --version` | [ollama.com/download](https://ollama.com/download) |
+| **curl** and **python3** | any | | only for the scripts in `demo/` |
+
+You do **not** need to install Maven: the repo includes the Maven wrapper (`./mvnw`), which downloads the right Maven on first use.
+
+**Hardware:** about 8 GB of free RAM for `qwen2.5:7b` (4 GB for `llama3.2`) and about 8 GB of disk for the models. A GPU or Apple Silicon makes answers much faster but isn't required.
+
+### Step 1: get the code
 
 ```bash
-# 1. Pull the models (do it on a good connection: about 5 GB)
-ollama pull nomic-embed-text      # embeddings for RAG (274 MB)
+git clone https://github.com/ratulSharker/shopassist.git
+cd shopassist
+```
+
+### Step 2: start Ollama and pull the models
+
+The Ollama **server** must be running in the background; the app talks to it at `http://localhost:11434`.
+
+- **macOS / Windows:** open the Ollama app (it lives in the menu bar / system tray).
+- **Linux:** the official install script sets it up as a service that is already running. If it isn't, run `ollama serve` in a separate terminal.
+
+Check it:
+
+```bash
+curl http://localhost:11434        # should print: Ollama is running
+```
+
+Pull the models. **The app never downloads models by itself** (`pull-model-strategy: never`), so it fails without them:
+
+```bash
+ollama pull nomic-embed-text      # embeddings for RAG, REQUIRED (274 MB)
 ollama pull qwen2.5:7b            # chat model, recommended (4.7 GB)
-ollama pull llama3.2              # smaller, faster fallback (2 GB)
+ollama pull llama3.2              # optional: smaller, faster fallback (2 GB)
 
-# 2. Start PostgreSQL + pgvector (host port 5433, so it never clashes with a local Postgres)
-docker compose up -d
-
-# 3. Run the app
-CHAT_MODEL=qwen2.5:7b mvn spring-boot:run
+ollama list                       # nomic-embed-text and your chat model must be listed
 ```
 
-Open **http://localhost:8080**.
-
-On the first start the app reads the four policy documents in `src/main/resources/kb/`, splits them into chunks, embeds them and stores them in PGVector. Later starts skip this step because the table is already filled.
-
-> The first question after a start is slow, because Ollama has to load the model into memory. Ask one warm-up question first.
-
-**Check the business rules without any LLM:**
+Optional, but it saves a long wait on your first question: load the chat model into memory once.
 
 ```bash
-mvn test
+ollama run qwen2.5:7b "Say hello"  # prints a reply, then exits; the model stays loaded for a while
 ```
 
-**Stop everything:**
+> You don't need to keep `ollama run` open. The app sends its requests to the Ollama server, which loads the model on demand. The warm-up only makes the first answer faster.
+
+### Step 3: start the database
 
 ```bash
-# Ctrl+C in the Maven terminal, then:
-docker compose down           # add -v to also delete the vector data
+docker compose up -d --wait       # PostgreSQL 17 + pgvector on host port 5433
 ```
+
+`--wait` returns once Postgres accepts connections (`Container shopassist-pgvector  Healthy`). Port 5433 is used so that it never clashes with a Postgres you may already run on 5432.
+
+### Step 4: run the app
+
+```bash
+CHAT_MODEL=qwen2.5:7b ./mvnw spring-boot:run
+```
+
+The first run downloads Maven and all dependencies, which takes a few minutes. Wait for these two log lines:
+
+```
+Started ShopAssistApplication in … seconds
+Loaded 12 policy chunks from 4 files into PGVector.
+```
+
+On the first start the app reads the four policy documents in `src/main/resources/kb/`, splits them into chunks, embeds them with `nomic-embed-text` and stores them in PGVector. Later starts skip this step (`Knowledge base already loaded (12 chunks).`).
+
+<details>
+<summary><b>On Windows</b></summary>
+
+Use PowerShell:
+
+```powershell
+$env:CHAT_MODEL = "qwen2.5:7b"
+.\mvnw.cmd spring-boot:run
+```
+
+The `demo/*.sh` scripts need a bash shell: use Git Bash or WSL.
+</details>
+
+### Step 5: check it works
+
+Open **http://localhost:8080**, keep **Ayesha (C-101)** selected and click the chip *"Where is my order ORD-1024?"*. The answer can take from a few seconds up to a minute or two on a CPU-only laptop. The "Behind the scenes" panel should show 🔧 `getOrderDetails(ORD-1024)`.
+
+Or, from a second terminal:
+
+```bash
+demo/mcp-demo.sh                                  # instant: lists the 5 tools over MCP, no LLM involved
+demo/chat.sh C-101 'Where is my order ORD-1024?'  # one chat turn through the LLM
+```
+
+If something fails, see [Troubleshooting](#10-troubleshooting).
+
+### Run the tests (no LLM, no database)
+
+```bash
+./mvnw test
+```
+
+### Stop everything
+
+```bash
+# Ctrl+C in the terminal running the app, then:
+docker compose down               # add -v to also delete the vector data
+```
+
+The Ollama server keeps running in the background. Quit the app (macOS/Windows) or run `sudo systemctl stop ollama` (Linux) to stop it.
 
 ---
 
@@ -389,7 +471,8 @@ An MCP client has no logged-in customer, so the order tools answer **"Not authen
 ```
 .
 ├── pom.xml                      Spring Boot 4.2.1 + Spring AI 2.1.1 BOM; every AI starter is commented
-├── compose.yaml                 pgvector/pgvector:pg17 on host port 5433
+├── compose.yaml                 pgvector/pgvector:pg17 on host port 5433, with a healthcheck
+├── mvnw, mvnw.cmd, .mvn/        Maven wrapper: no Maven install needed
 ├── demo/
 │   ├── chat.sh                  one chat turn from the terminal
 │   ├── scenario.sh              the full talk scenario, end to end
@@ -432,7 +515,7 @@ An MCP client has no logged-in customer, so the order tools answer **"Not authen
 The chat model comes from the `CHAT_MODEL` environment variable (default `llama3.2`):
 
 ```bash
-CHAT_MODEL=qwen2.5:7b mvn spring-boot:run
+CHAT_MODEL=qwen2.5:7b ./mvnw spring-boot:run
 ```
 
 Results from testing on a CPU-only Linux laptop (16 GB RAM, no GPU):
@@ -478,10 +561,13 @@ If you also move embeddings to another provider, re-create the vector table once
 | The model answers without calling a tool | Click **Reset** and ask again, or be more direct: *"Please check order ORD-1024 for me"* | Small-model randomness, or the answer came from memory. |
 | Scene 4 shows no red DENIED line | Click **Reset** first | Without a reset the model may answer from memory. |
 | Scene 1 says "I can't find it" instead of inventing something | Nothing to fix | That's still the point: it can't know. |
-| Very slow answers (>30 s) | Ask a warm-up question; plug in the laptop; try `CHAT_MODEL=llama3.2` | Model not loaded yet, a slow CPU, or battery saver. |
-| `500` / connection refused | `ollama ps` (is Ollama running?), `docker ps` (is pgvector up?) | A service is down. |
-| `error: release version 25 not supported` | Point Maven at JDK 25: `export JAVA_HOME=/path/to/jdk-25` (check with `mvn -v`) | Maven runs on `JAVA_HOME`, which can be an older JDK even when `java -version` says 25. |
-| `model "…" not found` | `ollama pull <model>` | The app never pulls models (`pull-model-strategy: never`). |
+| Very slow answers (>30 s) | Warm up with `ollama run qwen2.5:7b "Say hello"`; plug in the laptop; try `CHAT_MODEL=llama3.2` | Model not loaded yet, a slow CPU, or battery saver. |
+| App fails at startup: `Connection refused: localhost/127.0.0.1:11434` | Start the Ollama server (open the app, or `ollama serve`), check with `curl http://localhost:11434` | The first start needs Ollama to embed the policy documents. |
+| App fails at startup: `model "nomic-embed-text" not found, try pulling it first` | `ollama pull nomic-embed-text` | The app never pulls models (`pull-model-strategy: never`). |
+| App fails at startup: `Connection to localhost:5433 refused` | `docker compose up -d --wait`, then check `docker compose ps` shows `healthy` | The database isn't running, or Docker itself isn't started. |
+| Chat shows an error / HTTP 500; log says `model 'qwen2.5:7b' not found` | `ollama pull qwen2.5:7b` (or whatever `CHAT_MODEL` names) | The chat model isn't pulled. `ollama list` shows what you have. |
+| Chat shows an error / HTTP 500 for another reason | `ollama ps` (is Ollama running?), `docker ps` (is pgvector up?), then read the app log | A service went down after startup. |
+| `error: release version 25 not supported` | Point Maven at JDK 25: `export JAVA_HOME=/path/to/jdk-25` (check with `./mvnw -v`) | Maven runs on `JAVA_HOME`, which can be an older JDK even when `java -version` says 25. |
 | Port 5433 or 8080 already in use | Change the port in `compose.yaml` / `application.yml`, or free it (`fuser -k 8080/tcp` on Linux) | Another process holds the port. |
 | RAG retrieves nothing after you change a policy file | `docker compose down -v`, then start again | Ingestion is skipped when the table already has rows. |
 
@@ -502,7 +588,7 @@ No. It can only call methods you register with `@Tool`, and it can only *ask*. Y
 Treat everything the model reads as untrusted: customer text, retrieved documents and tool results. Enforce rules in Java, require confirmation for writes, and give tools the least privilege they need. A system prompt is a suggestion, not a security control.
 
 **How do you test this?**
-Test the business rules as plain Java (`mvn test`, no LLM needed). For model behaviour, Spring AI ships evaluators such as `RelevancyEvaluator` and `FactCheckingEvaluator`; run a fixed set of questions as regression tests.
+Test the business rules as plain Java (`./mvnw test`, no LLM needed). For model behaviour, Spring AI ships evaluators such as `RelevancyEvaluator` and `FactCheckingEvaluator`; run a fixed set of questions as regression tests.
 
 **How much does it cost?**
 Locally, only electricity. Hosted models are billed per token, so memory windows, short prompts and RAG `topK` matter. Spring AI reports token usage per call through Micrometer.
@@ -539,9 +625,9 @@ The [slides](slides/jdc-2026-spring-ai-slides.pdf) and this repo together make a
 
 Tips that worked:
 
-- **Pull models and build once** (`mvn -q package -DskipTests`) at home. Never on conference Wi-Fi.
+- **Pull models and build once** (`./mvnw -q package -DskipTests`) at home. Never on conference Wi-Fi.
 - **Time the answers** on the presenting laptop and pick the model from that ([section 8](#8-choosing-a-model)).
-- **Warm the model up** a few minutes before you go on stage.
+- **Warm the model up** a few minutes before you go on stage (`ollama run qwen2.5:7b "Say hello"`).
 - **Reset between scenes**, and set the browser zoom to about 125% so the back row can read the trace panel.
 - **Narrate the trace panel** while the model thinks: "see, it just called `checkReturnEligibility`, and that's *our* Java code deciding eligibility". Narration feels like teaching; silence feels like failure.
 - When a small model does something odd, say so calmly: "Small local models are a bit unpredictable, and that's exactly why the rules live in Java." The glitch becomes your security point.
