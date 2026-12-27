@@ -62,8 +62,8 @@ You do **not** need to install Maven: the repo includes the Maven wrapper (`./mv
 ### Step 1: get the code
 
 ```bash
-git clone https://github.com/ratulSharker/shopassist.git
-cd shopassist
+git clone https://github.com/ratulSharker/ShopAssist.git
+cd ShopAssist
 ```
 
 ### Step 2: start Ollama and pull the models
