@@ -1,0 +1,48 @@
+spring:
+  application:
+    name: shopassist
+
+  datasource:
+    url: jdbc:postgresql://localhost:5433/shopassist
+    username: shopassist
+    password: shopassist
+
+  ai:
+    ollama:
+      base-url: http://localhost:11434
+      init:
+        pull-model-strategy: never        # pull models BEFORE the talk, never on conference Wi-Fi
+      chat:
+        options:
+          model: ${CHAT_MODEL:llama3.2}     # override: CHAT_MODEL=qwen2.5:7b mvn spring-boot:run
+          temperature: 0.1                # low = more predictable demo
+          think: false                    # skip "thinking" tokens: much faster on a laptop
+          num-ctx: 8192
+          keep-alive: 60m                 # keep the model loaded in RAM between questions
+      embedding:
+        options:
+          model: nomic-embed-text
+
+    vectorstore:
+      pgvector:
+        initialize-schema: true
+        dimensions: 768                   # nomic-embed-text produces 768-dimension vectors
+        index-type: hnsw
+        distance-type: cosine-distance
+
+    mcp:
+      server:
+        name: shopassist-mcp
+        version: 1.0.0
+        protocol: streamable              # endpoint: http://localhost:8080/mcp
+
+  http:
+    clients:
+      read-timeout: 5m                    # local models on a CPU can be slow
+
+server:
+  port: 8080
+
+logging:
+  level:
+    org.springframework.ai.chat.client.advisor: info

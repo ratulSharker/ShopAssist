@@ -1,0 +1,17 @@
+name: shopassist   # fixed Compose project name, independent of the folder name
+
+services:
+  pgvector:
+    image: pgvector/pgvector:pg17
+    container_name: shopassist-pgvector
+    environment:
+      POSTGRES_DB: shopassist
+      POSTGRES_USER: shopassist
+      POSTGRES_PASSWORD: shopassist
+    ports:
+      - "5433:5432"   # 5433 on the host so it never clashes with a local Postgres
+    volumes:
+      - pgvector-data:/var/lib/postgresql/data
+
+volumes:
+  pgvector-data:
